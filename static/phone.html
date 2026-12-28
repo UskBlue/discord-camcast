@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#090a0c" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <title>Discord CamCast</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: #090a0c;
+      color: #f2f3f5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      touch-action: none;
+      user-select: none;
+    }
+
+    #stage {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background: #090a0c;
+    }
+
+    #camCanvas {
+      display: block;
+      transform-origin: center center;
+      will-change: transform;
+    }
+
+    #emptyState {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 28px;
+      text-align: center;
+      color: #b5bac1;
+      z-index: 5;
+    }
+    #emptyState.hidden { display: none; }
+    .spinner {
+      width: 34px;
+      height: 34px;
+      border: 3px solid rgba(255,255,255,0.14);
+      border-top-color: #5865f2;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .hud {
+      position: fixed;
+      left: 0;
+      right: 0;
+      z-index: 20;
+      transition: opacity 0.22s ease, transform 0.22s ease;
+      pointer-events: none;
+    }
+    .hud.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .hud-top {
+      top: 0;
+      padding: max(12px, env(safe-area-inset-top)) 14px 12px;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.78), transparent);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .hud-bottom {
+      bottom: 0;
+      padding: 16px 14px max(16px, env(safe-area-inset-bottom));
+      background: linear-gradient(to top, rgba(0,0,0,0.82), transparent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .hud-pill {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(24, 25, 29, 0.82);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 999px;
+      padding: 7px 13px;
+      font-size: 0.82rem;
+      color: #f2f3f5;
+      max-width: 70vw;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #f0b232;
+      flex-shrink: 0;
+    }
+    .dot.live { background: #23a55a; box-shadow: 0 0 8px #23a55a; }
+    .dot.err { background: #da373c; }
+
+    .btn {
+      pointer-events: auto;
+      background: rgba(35, 37, 42, 0.86);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,0.14);
+      color: #fff;
+      border-radius: 999px;
+      padding: 9px 15px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn.active {
+      background: #5865f2;
+      border-color: #5865f2;
+    }
+
+    #drawerBackdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.65);
+      z-index: 40;
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+    }
+    #drawerBackdrop.open { display: flex; }
+    .drawer {
+      width: 100%;
+      max-width: 520px;
+      max-height: 75dvh;
+      background: #1e1f22;
+      border-top-left-radius: 18px;
+      border-top-right-radius: 18px;
+      border: 1px solid #3f4147;
+      padding: 16px 16px max(20px, env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .drawer-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+    }
+    .drawer-list {
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .win-row {
+      background: #2b2d31;
+      border: 1px solid #3f4147;
+      border-radius: 10px;
+      padding: 11px 13px;
+      color: #fff;
+      text-align: left;
+      font-size: 0.9rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .win-row.discord { border-color: #5865f2; }
+    .tag {
+      font-size: 0.72rem;
+      font-weight: 700;
+      background: #5865f2;
+      padding: 2px 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="camCanvas"></canvas>
+  </div>
+
+  <div id="emptyState">
+    <div class="spinner"></div>
+    <div id="emptyText" style="font-size:1rem; font-weight:600; color:#fff;">Connecting to PC...</div>
+    <div style="font-size:0.85rem; max-width:300px;">
+      Pick your Discord window on the PC dashboard (or tap Switch Window below).
+    </div>
+    <button class="btn" id="emptySwitchBtn" style="margin-top:8px;">Switch Window</button>
+  </div>
+
+  <div class="hud hud-top" id="hudTop">
+    <div class="hud-pill">
+      <span class="dot" id="statusDot"></span>
+      <span id="statusText" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Connecting...</span>
+    </div>
+    <button class="btn" id="switchWinBtn">Windows</button>
+  </div>
+
+  <div class="hud hud-bottom" id="hudBottom">
+    <button class="btn" id="fitBtn">Fit</button>
+    <button class="btn" id="rotateBtn">Rotate</button>
+    <button class="btn" id="resetZoomBtn" style="display:none;">Reset Zoom</button>
+    <button class="btn" id="fsBtn">Fullscreen</button>
+  </div>
+
+  <div id="drawerBackdrop">
+    <div class="drawer">
+      <div class="drawer-header">
+        <span>Select PC Window</span>
+        <button class="btn" id="closeDrawerBtn" style="padding:5px 12px;">Close</button>
+      </div>
+      <div class="drawer-list" id="drawerList"></div>
+    </div>
+  </div>
+
+  <script>
+    const stage = document.getElementById('stage');
+    const canvas = document.getElementById('camCanvas');
+    const ctx = canvas.getContext('2d');
+    const emptyState = document.getElementById('emptyState');
+    const emptyText = document.getElementById('emptyText');
+    const hudTop = document.getElementById('hudTop');
+    const hudBottom = document.getElementById('hudBottom');
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    const fitBtn = document.getElementById('fitBtn');
+    const rotateBtn = document.getElementById('rotateBtn');
+    const resetZoomBtn = document.getElementById('resetZoomBtn');
+    const fsBtn = document.getElementById('fsBtn');
+    const drawerBackdrop = document.getElementById('drawerBackdrop');
+    const drawerList = document.getElementById('drawerList');
+
+    let fillMode = false; // false = contain (fit), true = cover (fill)
+    let rotation = 0;     // 0, 90, 180, 270
+    let userScale = 1;
+    let panX = 0;
+    let panY = 0;
+    let hudVisible = true;
+    let hudTimer = null;
+    let frameWidth = 0;
+    let frameHeight = 0;
+    let fpsCount = 0;
+    let currentFps = 0;
+    let ws = null;
+    let wakeLock = null;
+
+    setInterval(() => {
+      currentFps = fpsCount;
+      fpsCount = 0;
+      if (ws && ws.readyState === WebSocket.OPEN && frameWidth > 0) {
+        statusDot.className = 'dot live';
+        statusText.textContent = `Live · ${currentFps} FPS`;
+      }
+    }, 1000);
+
+    async function requestWakeLock() {
+      try {
+        if ('wakeLock' in navigator) {
+          wakeLock = await navigator.wakeLock.request('screen');
+        }
+      } catch {}
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') requestWakeLock();
+    });
+    requestWakeLock();
+
+    function applyTransform() {
+      if (!frameWidth || !frameHeight) return;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const rotated = (rotation % 180) !== 0;
+      const effW = rotated ? frameHeight : frameWidth;
+      const effH = rotated ? frameWidth : frameHeight;
+
+      const scaleX = vw / effW;
+      const scaleY = vh / effH;
+      const baseScale = fillMode ? Math.max(scaleX, scaleY) : Math.min(scaleX, scaleY);
+      const finalScale = baseScale * userScale;
+
+      canvas.style.transform = `translate(${panX}px, ${panY}px) rotate(${rotation}deg) scale(${finalScale})`;
+      resetZoomBtn.style.display = (userScale > 1.02 || Math.abs(panX) > 5 || Math.abs(panY) > 5) ? '' : 'none';
+    }
+
+    window.addEventListener('resize', applyTransform);
+
+    function showHud(autoHide = true) {
+      hudVisible = true;
+      hudTop.classList.remove('hidden');
+      hudBottom.classList.remove('hidden');
+      clearTimeout(hudTimer);
+      if (autoHide) {
+        hudTimer = setTimeout(hideHud, 3500);
+      }
+    }
+    function hideHud() {
+      hudVisible = false;
+      hudTop.classList.add('hidden');
+      hudBottom.classList.add('hidden');
+    }
+    showHud(true);
+
+    // Touch gestures: tap to toggle HUD, pinch to zoom, 1-finger drag to pan when zoomed
+    let pointers = new Map();
+    let lastDist = null;
+    let lastMid = null;
+    let moved = false;
+    let downTime = 0;
+
+    stage.addEventListener('pointerdown', (e) => {
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 1) {
+        moved = false;
+        downTime = Date.now();
+        lastMid = { x: e.clientX, y: e.clientY };
+      } else if (pointers.size === 2) {
+        const pts = [...pointers.values()];
+        lastDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        lastMid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+      }
+    });
+
+    stage.addEventListener('pointermove', (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (pointers.size === 1 && userScale > 1.02) {
+        const dx = e.clientX - lastMid.x;
+        const dy = e.clientY - lastMid.y;
+        if (Math.hypot(dx, dy) > 4) moved = true;
+        panX += dx;
+        panY += dy;
+        lastMid = { x: e.clientX, y: e.clientY };
+        applyTransform();
+      } else if (pointers.size === 2) {
+        moved = true;
+        const pts = [...pointers.values()];
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        if (lastDist) {
+          userScale = Math.max(1, Math.min(5, userScale * (dist / lastDist)));
+          if (userScale <= 1.02) { userScale = 1; panX = 0; panY = 0; }
+        }
+        panX += mid.x - lastMid.x;
+        panY += mid.y - lastMid.y;
+        lastDist = dist;
+        lastMid = mid;
+        applyTransform();
+      }
+    });
+
+    function onPointerEnd(e) {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) lastDist = null;
+      if (pointers.size === 0 && !moved && (Date.now() - downTime) < 300) {
+        if (hudVisible) hideHud(); else showHud(true);
+      }
+    }
+    stage.addEventListener('pointerup', onPointerEnd);
+    stage.addEventListener('pointercancel', onPointerEnd);
+
+    fitBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      fillMode = !fillMode;
+      fitBtn.textContent = fillMode ? 'Fill' : 'Fit';
+      fitBtn.classList.toggle('active', fillMode);
+      applyTransform();
+      showHud(true);
+    });
+
+    rotateBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      rotation = (rotation + 90) % 360;
+      applyTransform();
+      showHud(true);
+    });
+
+    resetZoomBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      userScale = 1;
+      panX = 0;
+      panY = 0;
+      applyTransform();
+      showHud(true);
+    });
+
+    fsBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        if (!document.fullscreenElement) {
+          await document.documentElement.requestFullscreen();
+        } else {
+          await document.exitFullscreen();
+        }
+      } catch {}
+      showHud(true);
+    });
+
+    async function openWindowDrawer() {
+      drawerBackdrop.classList.add('open');
+      drawerList.innerHTML = '<div style="color:#b5bac1; padding:12px;">Loading windows...</div>';
+      try {
+        const res = await fetch('/api/windows');
+        const data = await res.json();
+        drawerList.innerHTML = '';
+        for (const w of data.windows) {
+          const btn = document.createElement('button');
+          btn.className = 'win-row' + (w.is_discord ? ' discord' : '');
+          btn.innerHTML = `
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(w.title)}</span>
+            ${w.is_discord ? '<span class="tag">Discord</span>' : ''}
+          `;
+          btn.addEventListener('click', async () => {
+            await fetch('/api/select', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ hwnd: w.hwnd }),
+            });
+            drawerBackdrop.classList.remove('open');
+            emptyText.textContent = 'Starting stream...';
+          });
+          drawerList.appendChild(btn);
+        }
+      } catch {
+        drawerList.innerHTML = '<div style="color:#da373c; padding:12px;">Failed to load windows.</div>';
+      }
+    }
+
+    document.getElementById('switchWinBtn').addEventListener('click', (e) => { e.stopPropagation(); openWindowDrawer(); });
+    document.getElementById('emptySwitchBtn').addEventListener('click', (e) => { e.stopPropagation(); openWindowDrawer(); });
+    document.getElementById('closeDrawerBtn').addEventListener('click', () => drawerBackdrop.classList.remove('open'));
+    drawerBackdrop.addEventListener('click', (e) => {
+      if (e.target === drawerBackdrop) drawerBackdrop.classList.remove('open');
+    });
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    async function drawBlob(blob) {
+      if (typeof createImageBitmap === 'function') {
+        const bmp = await createImageBitmap(blob);
+        if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+          canvas.width = bmp.width;
+          canvas.height = bmp.height;
+          frameWidth = bmp.width;
+          frameHeight = bmp.height;
+          applyTransform();
+        }
+        ctx.drawImage(bmp, 0, 0);
+        bmp.close();
+      } else {
+        const url = URL.createObjectURL(blob);
+        await new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            if (canvas.width !== img.width || canvas.height !== img.height) {
+              canvas.width = img.width;
+              canvas.height = img.height;
+              frameWidth = img.width;
+              frameHeight = img.height;
+              applyTransform();
+            }
+            ctx.drawImage(img, 0, 0);
+            URL.revokeObjectURL(url);
+            resolve();
+          };
+          img.onerror = () => { URL.revokeObjectURL(url); resolve(); };
+          img.src = url;
+        });
+      }
+    }
+
+    function connect() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${location.host}/ws/stream?mode=phone`);
+      ws.binaryType = 'blob';
+
+      ws.onopen = () => {
+        statusDot.className = 'dot';
+        statusText.textContent = 'Waiting for PC window...';
+        emptyText.textContent = 'Waiting for Discord window...';
+      };
+
+      ws.onmessage = async (ev) => {
+        if (typeof ev.data === 'string') return;
+        try {
+          await drawBlob(ev.data);
+          emptyState.classList.add('hidden');
+          fpsCount++;
+        } catch {}
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send('ack');
+        }
+      };
+
+      ws.onclose = () => {
+        statusDot.className = 'dot err';
+        statusText.textContent = 'Reconnecting...';
+        setTimeout(connect, 1500);
+      };
+    }
+
+    connect();
+  </script>
+</body>
+</html>

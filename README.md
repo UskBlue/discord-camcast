@@ -1,0 +1,50 @@
+# Discord CamCast
+
+Turn your phone into a dedicated live webcam display for **normal Discord** — even while fullscreen YouTube or a game covers 100% of your PC monitor!
+
+Built in **Rust** as a single **~1.8 MB** Windows executable (~13 MB RAM) with a native Windows System Tray icon, native QR code popup, and an embedded mobile web app (PWA) for iPhone & Android.
+
+## Features
+- **Works with Normal Discord** — Zero client mods, zero BetterDiscord/Vencord.
+- **Captures Behind Fullscreen YouTube & Games** — Uses Win32 `PrintWindow` (`PW_RENDERFULLCONTENT`, default, no yellow border) and optional **Windows Graphics Capture (WGC)** to capture *only* your Discord window while it sits behind fullscreen YouTube (just don't minimize Discord).
+- **Silent Windows System Tray App** — Runs in your bottom-right taskbar with live status on hover and full control on click/right-click (no console window, no browser popups).
+- **Native QR Code Window** — Scan from your phone on the same Wi-Fi to start watching instantly.
+- **Click-to-Auto-Crop** — Open the cropper from the tray menu and **single-click** any person's webcam to automatically snap the crop around their tile (or drag a custom box).
+- **Mobile PWA Viewer** — Fullscreen phone view, pinch-to-zoom & pan, Fit/Fill, Rotate 90°, Screen Wake Lock, built-in window switcher, and **Add to Home Screen** support on iOS & Android.
+
+---
+
+## Install & Run (Windows 10 / 11)
+
+1. Download **`discord-camcast.exe`** from the [**Latest Release**](https://github.com/UskBlue/discord-camcast/releases/latest).
+2. Double-click **`discord-camcast.exe`**.
+   - On first launch, if **Windows Defender Firewall** asks for network access on your **Private (home Wi-Fi)** network, click **Allow** so your phone can connect.
+3. Click the purple camera icon in your **System Tray** (bottom-right taskbar / hidden icons):
+   - **Select Window ▸** pick your Discord window (or Discord's popped-out video call window).
+   - **Show QR Code Window...** and scan it with your phone camera (on the same Wi-Fi).
+4. Put YouTube or your game **fullscreen over Discord** — just leave Discord open *behind* it (don't click minimize).
+
+### Phone Tips
+- **Install like a native app**:
+  - **iPhone (Safari)**: Tap **Share → Add to Home Screen**
+  - **Android (Chrome)**: Tap **⋮ → Add to Home screen / Install app**
+- **Controls**: Tap anywhere on the video to show/hide controls (Fit/Fill, Rotate 90°, Fullscreen, Window Switcher).
+- **Zoom**: Pinch with two fingers to zoom into one friend's webcam, and drag to pan.
+
+---
+
+## Building from Source
+
+Requires [Rust](https://rustup.rs/) on Windows 10/11:
+
+```powershell
+git clone https://github.com/UskBlue/discord-camcast.git
+cd discord-camcast
+cargo build --release
+```
+
+The standalone executable will be built at `target\release\discord-camcast.exe`.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

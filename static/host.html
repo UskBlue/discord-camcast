@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Discord CamCast — PC Host</title>
+  <style>
+    :root {
+      --bg-dark: #1e1f22;
+      --bg-panel: #2b2d31;
+      --bg-card: #313338;
+      --bg-hover: #3b3d44;
+      --border: #3f4147;
+      --text: #f2f3f5;
+      --text-muted: #b5bac1;
+      --accent: #5865f2;
+      --accent-hover: #4752c4;
+      --green: #23a55a;
+      --amber: #f0b232;
+      --red: #da373c;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg-dark);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      font-size: 1.15rem;
+    }
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #5865f2, #8045dd);
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+    }
+    .status-pills {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--text-muted);
+    }
+    .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .dot.warn { background: var(--amber); }
+
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 360px;
+      gap: 20px;
+      padding: 20px 24px;
+      max-width: 1500px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    @media (max-width: 980px) {
+      main { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+
+    .preview-col {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .tip-banner {
+      background: rgba(88, 101, 242, 0.14);
+      border: 1px solid rgba(88, 101, 242, 0.35);
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 0.88rem;
+      color: #dbe0ff;
+      line-height: 1.45;
+    }
+    .tip-banner strong { color: #fff; }
+
+    .preview-stage {
+      position: relative;
+      background: #0e0f12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      min-height: 360px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      user-select: none;
+    }
+    #previewCanvas {
+      max-width: 100%;
+      max-height: 68vh;
+      display: block;
+      cursor: crosshair;
+    }
+    .empty-preview {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      color: var(--text-muted);
+      text-align: center;
+      padding: 24px;
+      pointer-events: none;
+    }
+    .empty-preview.hidden { display: none; }
+
+    .crop-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .qr-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      background: var(--bg-card);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .qr-box img {
+      width: 184px;
+      height: 184px;
+      border-radius: 10px;
+      background: #fff;
+      padding: 8px;
+    }
+    .url-row {
+      width: 100%;
+      display: flex;
+      gap: 8px;
+    }
+    .url-input {
+      flex: 1;
+      background: var(--bg-dark);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.82rem;
+    }
+
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    button:hover { background: var(--accent-hover); }
+    button.secondary {
+      background: var(--bg-card);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button.secondary:hover { background: var(--bg-hover); }
+    button.small { padding: 5px 10px; font-size: 0.8rem; }
+
+    .window-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 260px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .win-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--bg-card);
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 9px 11px;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s;
+      text-align: left;
+      width: 100%;
+      color: var(--text);
+      font-weight: 500;
+    }
+    .win-item:hover { background: var(--bg-hover); }
+    .win-item.active {
+      border-color: var(--accent);
+      background: rgba(88, 101, 242, 0.18);
+    }
+    .win-title {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 0.86rem;
+    }
+    .win-sub {
+      font-size: 0.74rem;
+      color: var(--text-muted);
+    }
+    .badge {
+      flex-shrink: 0;
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: #fff;
+    }
+    .badge.min {
+      background: rgba(240, 178, 50, 0.2);
+      color: var(--amber);
+    }
+
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 0.86rem;
+    }
+    .setting-row label { color: var(--text-muted); }
+    select, input[type="range"] {
+      background: var(--bg-dark);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 0.84rem;
+    }
+    input[type="range"] { padding: 0; width: 130px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-icon">📹</div>
+      <div>Discord CamCast</div>
+    </div>
+    <div class="status-pills">
+      <div class="pill">
+        <span class="dot" id="captureDot"></span>
+        <span id="captureStatus">No window selected</span>
+      </div>
+      <div class="pill">
+        <span class="dot" id="phoneDot"></span>
+        <span id="phoneCount">0 phones connected</span>
+      </div>
+      <div class="pill">
+        <span id="fpsReadout">0 FPS</span>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="preview-col">
+      <div class="tip-banner">
+        <strong>How to watch YouTube fullscreen on PC while seeing webcams on your phone:</strong>
+        In normal Discord, click <strong>Pop Out</strong> on your video call (or select the main Discord window below),
+        drag a crop box around the webcams if you want, then put YouTube fullscreen over it.
+        Just keep Discord <strong>behind YouTube</strong> — don't click the minimize button.
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Live Window Preview &amp; Webcam Crop</div>
+          <div style="display:flex; gap:8px;">
+            <button class="secondary small" id="resetCropBtn">Reset Crop (Full Window)</button>
+          </div>
+        </div>
+
+        <div class="preview-stage" id="previewStage">
+          <canvas id="previewCanvas" width="960" height="540"></canvas>
+          <div class="empty-preview" id="emptyPreview">
+            <div style="font-size: 2rem;">🖥️</div>
+            <div>Select a Discord window on the right to start streaming</div>
+          </div>
+        </div>
+
+        <div class="crop-toolbar">
+          <span id="cropHint"><strong>Click</strong> any webcam to auto-crop around it, or <strong>click &amp; drag</strong> for a custom box.</span>
+          <span id="cropCoords">Crop: Full window</span>
+        </div>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">1. Open on Your Phone</div>
+          <a href="/phone" target="_blank" style="color:#949cf7; font-size:0.82rem; text-decoration:none;">Open locally ↗</a>
+        </div>
+        <div class="qr-box">
+          <img id="qrImg" src="/api/qr.png" alt="Phone QR Code" />
+          <div style="font-size:0.8rem; color:var(--text-muted); text-align:center;">
+            Scan with your phone camera (same Wi-Fi).<br/>
+            Tip: Tap <strong>Share → Add to Home Screen</strong> for a fullscreen app!
+          </div>
+          <div class="url-row">
+            <input class="url-input" id="phoneUrlInput" readonly value="Loading..." />
+            <button class="secondary small" id="copyUrlBtn">Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">2. Select Discord Window</div>
+          <button class="secondary small" id="refreshWinBtn">Refresh</button>
+        </div>
+        <div class="window-list" id="windowList">
+          <div style="color:var(--text-muted); font-size:0.85rem;">Loading windows...</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">3. Stream Settings</div>
+        </div>
+        <div class="setting-row">
+          <label for="fpsSelect">Frame Rate</label>
+          <select id="fpsSelect">
+            <option value="15">15 FPS (Light)</option>
+            <option value="24">24 FPS (Smooth)</option>
+            <option value="30" selected>30 FPS (Best)</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <label for="resSelect">Phone Max Width</label>
+          <select id="resSelect">
+            <option value="640">640px (Fastest)</option>
+            <option value="960">960px (Balanced)</option>
+            <option value="1280" selected>1280px (HD 720p)</option>
+            <option value="1920">1920px (Full HD)</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <label for="qualityRange">JPEG Quality (<span id="qualityVal">78</span>%)</label>
+          <input type="range" id="qualityRange" min="45" max="95" value="78" />
+        </div>
+        <div class="setting-row">
+          <label for="backendSelect">Capture Engine</label>
+          <select id="backendSelect">
+            <option value="printwindow" selected>PrintWindow (Recommended)</option>
+            <option value="wgc">Windows Graphics Capture</option>
+            <option value="auto">Auto (WGC + Fallback)</option>
+          </select>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    const canvas = document.getElementById('previewCanvas');
+    const ctx = canvas.getContext('2d');
+    const emptyPreview = document.getElementById('emptyPreview');
+    const windowListEl = document.getElementById('windowList');
+    const phoneUrlInput = document.getElementById('phoneUrlInput');
+    const captureDot = document.getElementById('captureDot');
+    const captureStatus = document.getElementById('captureStatus');
+    const phoneDot = document.getElementById('phoneDot');
+    const phoneCount = document.getElementById('phoneCount');
+    const fpsReadout = document.getElementById('fpsReadout');
+    const cropCoords = document.getElementById('cropCoords');
+
+    const fpsSelect = document.getElementById('fpsSelect');
+    const resSelect = document.getElementById('resSelect');
+    const qualityRange = document.getElementById('qualityRange');
+    const qualityVal = document.getElementById('qualityVal');
+    const backendSelect = document.getElementById('backendSelect');
+
+    let selectedHwnd = null;
+    let activeCrop = null; // {x, y, w, h} normalized 0..1
+    let dragStart = null;
+    let dragCurrent = null;
+    let dragMoved = false;
+    let lastBitmap = null;
+    let ws = null;
+    let framesThisSec = 0;
+    const cropHint = document.getElementById('cropHint');
+    const sampleCanvas = document.createElement('canvas');
+    const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+    setInterval(() => {
+      fpsReadout.textContent = framesThisSec + ' FPS';
+      framesThisSec = 0;
+    }, 1000);
+
+    function drawPreview() {
+      if (!lastBitmap) return;
+      if (canvas.width !== lastBitmap.width || canvas.height !== lastBitmap.height) {
+        canvas.width = lastBitmap.width;
+        canvas.height = lastBitmap.height;
+      }
+      ctx.drawImage(lastBitmap, 0, 0);
+
+      const cropToDraw = (dragStart && dragCurrent) ? normalizeRect(dragStart, dragCurrent) : activeCrop;
+      if (cropToDraw && cropToDraw.w > 0.01 && cropToDraw.h > 0.01) {
+        const cx = cropToDraw.x * canvas.width;
+        const cy = cropToDraw.y * canvas.height;
+        const cw = cropToDraw.w * canvas.width;
+        const ch = cropToDraw.h * canvas.height;
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+        ctx.beginPath();
+        ctx.rect(0, 0, canvas.width, canvas.height);
+        ctx.rect(cx, cy, cw, ch);
+        ctx.fill('evenodd');
+
+        ctx.strokeStyle = '#5865f2';
+        ctx.lineWidth = Math.max(2, canvas.width / 320);
+        ctx.setLineDash([8, 5]);
+        ctx.strokeRect(cx, cy, cw, ch);
+        ctx.restore();
+      }
+    }
+
+    function normalizeRect(a, b) {
+      const x1 = Math.max(0, Math.min(1, Math.min(a.x, b.x)));
+      const y1 = Math.max(0, Math.min(1, Math.min(a.y, b.y)));
+      const x2 = Math.max(0, Math.min(1, Math.max(a.x, b.x)));
+      const y2 = Math.max(0, Math.min(1, Math.max(a.y, b.y)));
+      return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+    }
+
+    function getCanvasNormPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+        y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+      };
+    }
+
+    function isGutterPixel(data, idx) {
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      // Discord dark theme / black letterbox / UI gutter pixels
+      return maxC < 64 && (maxC - minC) < 18;
+    }
+
+    function isRowGutter(data, W, y, xStart, xEnd) {
+      let gutter = 0;
+      let total = 0;
+      const step = Math.max(1, Math.floor((xEnd - xStart) / 140));
+      for (let x = xStart; x <= xEnd; x += step) {
+        total++;
+        if (isGutterPixel(data, (y * W + x) * 4)) gutter++;
+      }
+      return total > 0 && (gutter / total) >= 0.90;
+    }
+
+    function isColGutter(data, W, x, yStart, yEnd) {
+      let gutter = 0;
+      let total = 0;
+      const step = Math.max(1, Math.floor((yEnd - yStart) / 140));
+      for (let y = yStart; y <= yEnd; y += step) {
+        total++;
+        if (isGutterPixel(data, (y * W + x) * 4)) gutter++;
+      }
+      return total > 0 && (gutter / total) >= 0.90;
+    }
+
+    function autoDetectWebcamTile(normX, normY) {
+      if (!lastBitmap) return null;
+      const W = lastBitmap.width;
+      const H = lastBitmap.height;
+      if (W < 64 || H < 64) return null;
+
+      sampleCanvas.width = W;
+      sampleCanvas.height = H;
+      sampleCtx.drawImage(lastBitmap, 0, 0);
+      const data = sampleCtx.getImageData(0, 0, W, H).data;
+
+      const cx = Math.max(2, Math.min(W - 3, Math.round(normX * W)));
+      const cy = Math.max(2, Math.min(H - 3, Math.round(normY * H)));
+
+      const RUN = 3; // consecutive gutter rows/cols to confirm a real tile edge
+
+      const scanLeft = (startX, y0, y1) => {
+        let run = 0;
+        for (let x = startX; x >= 0; x--) {
+          if (isColGutter(data, W, x, y0, y1)) {
+            run++;
+            if (run >= RUN) return x + RUN;
+          } else {
+            run = 0;
+          }
+        }
+        return 0;
+      };
+
+      const scanRight = (startX, y0, y1) => {
+        let run = 0;
+        for (let x = startX; x < W; x++) {
+          if (isColGutter(data, W, x, y0, y1)) {
+            run++;
+            if (run >= RUN) return x - RUN;
+          } else {
+            run = 0;
+          }
+        }
+        return W - 1;
+      };
+
+      const scanUp = (startY, x0, x1) => {
+        let run = 0;
+        for (let y = startY; y >= 0; y--) {
+          if (isRowGutter(data, W, y, x0, x1)) {
+            run++;
+            if (run >= RUN) return y + RUN;
+          } else {
+            run = 0;
+          }
+        }
+        return 0;
+      };
+
+      const scanDown = (startY, x0, x1) => {
+        let run = 0;
+        for (let y = startY; y < H; y++) {
+          if (isRowGutter(data, W, y, x0, x1)) {
+            run++;
+            if (run >= RUN) return y - RUN;
+          } else {
+            run = 0;
+          }
+        }
+        return H - 1;
+      };
+
+      // Pass 1: rough horizontal span using a probe band around cy
+      const probeH = Math.max(20, Math.min(70, Math.round(H * 0.07)));
+      let left = scanLeft(cx, Math.max(0, cy - probeH), Math.min(H - 1, cy + probeH));
+      let right = scanRight(cx, Math.max(0, cy - probeH), Math.min(H - 1, cy + probeH));
+
+      // Pass 2: vertical edges across that horizontal span
+      const padX = Math.max(4, Math.round((right - left) * 0.08));
+      let top = scanUp(cy, Math.min(cx, left + padX), Math.max(cx, right - padX));
+      let bottom = scanDown(cy, Math.min(cx, left + padX), Math.max(cx, right - padX));
+
+      // Pass 3: refine horizontal edges across the full detected vertical span
+      const padY = Math.max(4, Math.round((bottom - top) * 0.08));
+      left = scanLeft(cx, Math.min(cy, top + padY), Math.max(cy, bottom - padY));
+      right = scanRight(cx, Math.min(cy, top + padY), Math.max(cy, bottom - padY));
+
+      // Pass 4: final vertical snap using refined horizontal span
+      const padX2 = Math.max(4, Math.round((right - left) * 0.06));
+      top = scanUp(cy, Math.min(cx, left + padX2), Math.max(cx, right - padX2));
+      bottom = scanDown(cy, Math.min(cx, left + padX2), Math.max(cx, right - padX2));
+
+      const bw = right - left;
+      const bh = bottom - top;
+      if (bw < W * 0.08 || bh < H * 0.08) return null;
+      if (bw > W * 0.96 && bh > H * 0.96) return null;
+
+      return {
+        x: Math.max(0, left / W),
+        y: Math.max(0, top / H),
+        w: Math.min(1, bw / W),
+        h: Math.min(1, bh / H),
+      };
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!lastBitmap) return;
+      canvas.setPointerCapture(e.pointerId);
+      dragStart = getCanvasNormPos(e);
+      dragCurrent = dragStart;
+      dragMoved = false;
+      drawPreview();
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!dragStart) return;
+      const pos = getCanvasNormPos(e);
+      if (Math.hypot(pos.x - dragStart.x, pos.y - dragStart.y) > 0.015) {
+        dragMoved = true;
+      }
+      dragCurrent = pos;
+      if (dragMoved) drawPreview();
+    });
+    canvas.addEventListener('pointerup', async () => {
+      if (!dragStart || !dragCurrent) return;
+      const start = dragStart;
+      const end = dragCurrent;
+      const wasDrag = dragMoved;
+      dragStart = null;
+      dragCurrent = null;
+      dragMoved = false;
+
+      if (wasDrag) {
+        const rect = normalizeRect(start, end);
+        if (rect.w > 0.04 && rect.h > 0.04) {
+          activeCrop = rect;
+          cropHint.innerHTML = 'Custom crop applied! <strong>Click</strong> any webcam to auto-crop, or drag again.';
+          updateCropLabel();
+          await pushSettings({ crop: activeCrop });
+        }
+      } else {
+        // Single click -> Auto-crop the clicked webcam tile!
+        const detected = autoDetectWebcamTile(start.x, start.y);
+        if (detected) {
+          activeCrop = detected;
+          cropHint.innerHTML = 'Auto-cropped to clicked webcam! Click another webcam to switch, or <strong>Reset Crop</strong>.';
+          updateCropLabel();
+          await pushSettings({ crop: activeCrop });
+        } else {
+          cropHint.innerHTML = 'Could not detect a webcam border at that spot — try clicking the center of a webcam or dragging a box.';
+        }
+      }
+      drawPreview();
+    });
+
+    function updateCropLabel() {
+      if (!activeCrop) {
+        cropCoords.textContent = 'Crop: Full window';
+      } else {
+        const pw = Math.round(activeCrop.w * 100);
+        const ph = Math.round(activeCrop.h * 100);
+        cropCoords.textContent = `Crop: ${pw}% × ${ph}%`;
+      }
+    }
+
+    document.getElementById('resetCropBtn').addEventListener('click', async () => {
+      activeCrop = null;
+      updateCropLabel();
+      drawPreview();
+      await pushSettings({ crop: null });
+    });
+
+    document.getElementById('copyUrlBtn').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(phoneUrlInput.value);
+        const btn = document.getElementById('copyUrlBtn');
+        btn.textContent = 'Copied!';
+        setTimeout(() => (btn.textContent = 'Copy'), 1500);
+      } catch {}
+    });
+
+    async function pushSettings(patch) {
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+    }
+
+    fpsSelect.addEventListener('change', () => pushSettings({ fps: Number(fpsSelect.value) }));
+    resSelect.addEventListener('change', () => pushSettings({ max_width: Number(resSelect.value) }));
+    backendSelect.addEventListener('change', () => pushSettings({ backend: backendSelect.value }));
+    qualityRange.addEventListener('input', () => {
+      qualityVal.textContent = qualityRange.value;
+    });
+    qualityRange.addEventListener('change', () => pushSettings({ quality: Number(qualityRange.value) }));
+
+    async function loadWindows() {
+      const res = await fetch('/api/windows');
+      const data = await res.json();
+      windowListEl.innerHTML = '';
+      if (!data.windows.length) {
+        windowListEl.innerHTML = '<div style="color:var(--text-muted);font-size:0.85rem;">No open windows found.</div>';
+        return;
+      }
+      for (const w of data.windows) {
+        const btn = document.createElement('button');
+        btn.className = 'win-item' + (w.hwnd === selectedHwnd ? ' active' : '');
+        btn.innerHTML = `
+          <div style="min-width:0; flex:1;">
+            <div class="win-title">${escapeHtml(w.title)}</div>
+            <div class="win-sub">${escapeHtml(w.process || '')} · ${w.width}×${w.height}</div>
+          </div>
+          ${w.is_minimized ? '<span class="badge min">Minimized</span>' : (w.is_discord ? '<span class="badge">Discord</span>' : '')}
+        `;
+        btn.addEventListener('click', () => selectWindow(w.hwnd));
+        windowListEl.appendChild(btn);
+      }
+    }
+
+    async function selectWindow(hwnd) {
+      selectedHwnd = hwnd;
+      await fetch('/api/select', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hwnd }),
+      });
+      await refreshStatus();
+      await loadWindows();
+    }
+
+    async function refreshStatus() {
+      const res = await fetch('/api/status');
+      const s = await res.json();
+      selectedHwnd = s.hwnd;
+      phoneUrlInput.value = s.phone_url;
+      activeCrop = s.crop;
+      updateCropLabel();
+
+      fpsSelect.value = String(s.fps);
+      resSelect.value = String(s.max_width);
+      qualityRange.value = String(s.quality);
+      qualityVal.textContent = String(s.quality);
+      backendSelect.value = s.backend;
+
+      if (s.hwnd) {
+        captureDot.className = 'dot live';
+        captureStatus.textContent = `${s.window_title || 'Streaming'} (${s.active_backend || 'auto'})`;
+      } else {
+        captureDot.className = 'dot';
+        captureStatus.textContent = 'No window selected';
+      }
+
+      const n = s.phone_clients || 0;
+      phoneDot.className = n > 0 ? 'dot live' : 'dot';
+      phoneCount.textContent = `${n} phone${n === 1 ? '' : 's'} connected`;
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    function connectPreviewWS() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${location.host}/ws/stream?mode=preview`);
+      ws.binaryType = 'blob';
+      ws.onmessage = async (ev) => {
+        if (typeof ev.data === 'string') return;
+        try {
+          const bmp = await createImageBitmap(ev.data);
+          if (lastBitmap) lastBitmap.close();
+          lastBitmap = bmp;
+          emptyPreview.classList.add('hidden');
+          drawPreview();
+          framesThisSec++;
+        } catch {}
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send('ack');
+        }
+      };
+      ws.onclose = () => {
+        setTimeout(connectPreviewWS, 1500);
+      };
+    }
+
+    document.getElementById('refreshWinBtn').addEventListener('click', loadWindows);
+
+    (async () => {
+      await refreshStatus();
+      await loadWindows();
+      connectPreviewWS();
+      setInterval(refreshStatus, 2500);
+    })();
+  </script>
+</body>
+</html>
