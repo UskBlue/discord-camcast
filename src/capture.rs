@@ -1,10 +1,10 @@
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use image::{ImageBuffer, Rgba, RgbaImage};
+use image::{ImageBuffer, RgbImage};
 use serde::{Deserialize, Serialize};
 use std::ffi::c_void;
 use std::io::Cursor;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,7 +12,8 @@ use tokio::sync::Notify;
 use windows::Win32::Foundation::{BOOL, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, SRCCOPY,
+    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
+    HGDIOBJ, SRCCOPY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetWindowRect, IsIconic, IsWindow,
@@ -47,7 +48,7 @@ pub struct StreamSettings {
     pub max_width: u32,
     pub quality: u8,
     pub crop: Option<CropRect>,
-    pub backend: String, // "auto" | "wgc" | "printwindow"
+    pub backend: String, // "printwindow" | "wgc" | "auto"
 }
 
 impl Default for StreamSettings {
@@ -62,39 +63,38 @@ impl Default for StreamSettings {
     }
 }
 
-pub struct FrameSlot {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PixelOrder {
+    Bgra,
+    Rgba,
+}
+
+/// Immutable captured frame shared via Arc so encoding never blocks capture.
+pub struct RawFrame {
     pub seq: u64,
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
-    pub cached_preview_seq: u64,
-    pub cached_preview_jpeg: Vec<u8>,
-    pub cached_phone_seq: u64,
-    pub cached_phone_key: (u32, u8, Option<[u32; 4]>),
-    pub cached_phone_jpeg: Vec<u8>,
+    pub order: PixelOrder,
+    pub pixels: Vec<u8>,
 }
 
-impl Default for FrameSlot {
-    fn default() -> Self {
-        Self {
-            seq: 0,
-            width: 0,
-            height: 0,
-            rgba: Vec::new(),
-            cached_preview_seq: 0,
-            cached_preview_jpeg: Vec::new(),
-            cached_phone_seq: 0,
-            cached_phone_key: (0, 0, None),
-            cached_phone_jpeg: Vec::new(),
-        }
-    }
+type PhoneCacheKey = (u64, u32, u8, Option<[u32; 4]>);
+
+#[derive(Default)]
+struct EncodedCache {
+    preview_seq: u64,
+    preview_jpeg: Arc<Vec<u8>>,
+    phone_key: PhoneCacheKey,
+    phone_jpeg: Arc<Vec<u8>>,
 }
 
 pub struct CaptureManager {
     pub settings: RwLock<StreamSettings>,
     pub selected_hwnd: RwLock<Option<isize>>,
     pub active_backend: RwLock<String>,
-    pub frame_slot: Mutex<FrameSlot>,
+    pub active_viewers: AtomicUsize,
+    latest_frame: RwLock<Option<Arc<RawFrame>>>,
+    encoded_cache: Mutex<EncodedCache>,
     pub frame_notify: Notify,
     stop_flag: Mutex<Option<Arc<AtomicBool>>>,
     seq_counter: AtomicU64,
@@ -106,11 +106,26 @@ impl CaptureManager {
             settings: RwLock::new(StreamSettings::default()),
             selected_hwnd: RwLock::new(None),
             active_backend: RwLock::new("idle".to_string()),
-            frame_slot: Mutex::new(FrameSlot::default()),
+            active_viewers: AtomicUsize::new(0),
+            latest_frame: RwLock::new(None),
+            encoded_cache: Mutex::new(EncodedCache::default()),
             frame_notify: Notify::new(),
             stop_flag: Mutex::new(None),
             seq_counter: AtomicU64::new(0),
         })
+    }
+
+    pub fn add_viewer(&self) {
+        self.active_viewers.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn remove_viewer(&self) {
+        self.active_viewers.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub fn has_viewers(&self) -> bool {
+        self.active_viewers.load(Ordering::Relaxed) > 0
     }
 
     pub fn select_window(self: &Arc<Self>, hwnd: isize) {
@@ -119,7 +134,6 @@ impl CaptureManager {
     }
 
     pub fn restart_capture(self: &Arc<Self>) {
-        // Stop existing worker if any
         if let Some(old_flag) = self.stop_flag.lock().unwrap().take() {
             old_flag.store(true, Ordering::SeqCst);
         }
@@ -143,7 +157,6 @@ impl CaptureManager {
                 if res.is_ok() || stop.load(Ordering::SeqCst) || backend_pref == "wgc" {
                     return;
                 }
-                eprintln!("[capture] WGC failed ({:?}), falling back to PrintWindow", res.err());
             }
 
             if !stop.load(Ordering::SeqCst) {
@@ -153,43 +166,43 @@ impl CaptureManager {
         });
     }
 
-    pub fn publish_rgba(&self, width: u32, height: u32, rgba: Vec<u8>) {
-        if width == 0 || height == 0 || rgba.len() < (width * height * 4) as usize {
+    pub fn publish_frame(&self, width: u32, height: u32, order: PixelOrder, pixels: Vec<u8>) {
+        if width == 0 || height == 0 || pixels.len() < (width * height * 4) as usize {
             return;
         }
         let seq = self.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-        {
-            let mut slot = self.frame_slot.lock().unwrap();
-            slot.seq = seq;
-            slot.width = width;
-            slot.height = height;
-            slot.rgba = rgba;
-        }
+        let frame = Arc::new(RawFrame {
+            seq,
+            width,
+            height,
+            order,
+            pixels,
+        });
+        *self.latest_frame.write().unwrap() = Some(frame);
         self.frame_notify.notify_waiters();
     }
 
-    pub fn get_encoded_frame(&self, for_phone: bool, last_seq: u64) -> Option<(u64, Vec<u8>)> {
-        let settings = self.settings.read().unwrap().clone();
-        let mut slot = self.frame_slot.lock().unwrap();
-        if slot.seq == 0 || slot.seq == last_seq || slot.rgba.is_empty() {
+    /// Encodes on-demand outside the frame lock, sharing the cached JPEG across viewers.
+    pub fn get_encoded_frame(&self, for_phone: bool, last_seq: u64) -> Option<(u64, Arc<Vec<u8>>)> {
+        let frame = self.latest_frame.read().unwrap().clone()?;
+        if frame.seq == 0 || frame.seq == last_seq {
             return None;
         }
 
-        let seq = slot.seq;
+        let settings = self.settings.read().unwrap().clone();
+        let seq = frame.seq;
+
         if !for_phone {
-            if slot.cached_preview_seq == seq && !slot.cached_preview_jpeg.is_empty() {
-                return Some((seq, slot.cached_preview_jpeg.clone()));
+            {
+                let cache = self.encoded_cache.lock().unwrap();
+                if cache.preview_seq == seq && !cache.preview_jpeg.is_empty() {
+                    return Some((seq, Arc::clone(&cache.preview_jpeg)));
+                }
             }
-            let jpeg = encode_rgba_to_jpeg(
-                &slot.rgba,
-                slot.width,
-                slot.height,
-                None,
-                960,
-                72,
-            )?;
-            slot.cached_preview_seq = seq;
-            slot.cached_preview_jpeg = jpeg.clone();
+            let jpeg = Arc::new(encode_frame_to_jpeg(&frame, None, 960, 72)?);
+            let mut cache = self.encoded_cache.lock().unwrap();
+            cache.preview_seq = seq;
+            cache.preview_jpeg = Arc::clone(&jpeg);
             Some((seq, jpeg))
         } else {
             let crop_key = settings.crop.map(|c| {
@@ -200,77 +213,112 @@ impl CaptureManager {
                     (c.h * 1000.0) as u32,
                 ]
             });
-            let key = (settings.max_width, settings.quality, crop_key);
-            if slot.cached_phone_seq == seq
-                && slot.cached_phone_key == key
-                && !slot.cached_phone_jpeg.is_empty()
+            let key = (seq, settings.max_width, settings.quality, crop_key);
             {
-                return Some((seq, slot.cached_phone_jpeg.clone()));
+                let cache = self.encoded_cache.lock().unwrap();
+                if cache.phone_key == key && !cache.phone_jpeg.is_empty() {
+                    return Some((seq, Arc::clone(&cache.phone_jpeg)));
+                }
             }
-            let jpeg = encode_rgba_to_jpeg(
-                &slot.rgba,
-                slot.width,
-                slot.height,
+            let jpeg = Arc::new(encode_frame_to_jpeg(
+                &frame,
                 settings.crop,
                 settings.max_width,
                 settings.quality,
-            )?;
-            slot.cached_phone_seq = seq;
-            slot.cached_phone_key = key;
-            slot.cached_phone_jpeg = jpeg.clone();
+            )?);
+            let mut cache = self.encoded_cache.lock().unwrap();
+            cache.phone_key = key;
+            cache.phone_jpeg = Arc::clone(&jpeg);
             Some((seq, jpeg))
         }
     }
 }
 
-fn encode_rgba_to_jpeg(
-    rgba: &[u8],
-    width: u32,
-    height: u32,
+/// Fast strided FNV-1a fingerprint to detect unchanged frames in < 5 microseconds.
+fn frame_fingerprint(pixels: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let step = (pixels.len() / 1024).max(64);
+    let mut i = 0;
+    while i + 4 <= pixels.len() {
+        let word = u32::from_ne_bytes([pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]);
+        hash ^= word as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+        i += step;
+    }
+    hash
+}
+
+/// Crops directly from BGRA/RGBA into tight RGB (skipping uncropped pixels & alpha),
+/// downscales only if needed, and encodes JPEG.
+fn encode_frame_to_jpeg(
+    frame: &RawFrame,
     crop: Option<CropRect>,
     max_width: u32,
     quality: u8,
 ) -> Option<Vec<u8>> {
-    let img: RgbaImage = ImageBuffer::from_raw(width, height, rgba.to_vec())?;
+    let w = frame.width;
+    let h = frame.height;
 
-    // Optional crop
-    let cropped = if let Some(c) = crop {
-        let cx = ((c.x.clamp(0.0, 0.98)) * width as f32) as u32;
-        let cy = ((c.y.clamp(0.0, 0.98)) * height as f32) as u32;
-        let cw = (((c.w.clamp(0.02, 1.0)) * width as f32) as u32).min(width.saturating_sub(cx));
-        let ch = (((c.h.clamp(0.02, 1.0)) * height as f32) as u32).min(height.saturating_sub(cy));
-        if cw >= 16 && ch >= 16 {
-            image::imageops::crop_imm(&img, cx, cy, cw, ch).to_image()
+    let (cx, cy, cw, ch) = if let Some(c) = crop {
+        let x0 = ((c.x.clamp(0.0, 0.98)) * w as f32) as u32;
+        let y0 = ((c.y.clamp(0.0, 0.98)) * h as f32) as u32;
+        let rw = (((c.w.clamp(0.02, 1.0)) * w as f32) as u32).min(w.saturating_sub(x0));
+        let rh = (((c.h.clamp(0.02, 1.0)) * h as f32) as u32).min(h.saturating_sub(y0));
+        if rw >= 16 && rh >= 16 {
+            (x0, y0, rw, rh)
         } else {
-            img
+            (0, 0, w, h)
         }
     } else {
-        img
+        (0, 0, w, h)
     };
 
-    // Optional downscale
-    let resized = if cropped.width() > max_width && max_width >= 160 {
-        let new_h = ((cropped.height() as f64) * (max_width as f64 / cropped.width() as f64))
+    // Extract cropped region directly to tightly packed RGB
+    let mut rgb = Vec::with_capacity((cw * ch * 3) as usize);
+    let stride = (w * 4) as usize;
+    let row_bytes = (cw * 4) as usize;
+    let x_off = (cx * 4) as usize;
+
+    match frame.order {
+        PixelOrder::Bgra => {
+            for y in cy..(cy + ch) {
+                let start = (y as usize) * stride + x_off;
+                let row = &frame.pixels[start..start + row_bytes];
+                for px in row.as_chunks::<4>().0 {
+                    rgb.push(px[2]);
+                    rgb.push(px[1]);
+                    rgb.push(px[0]);
+                }
+            }
+        }
+        PixelOrder::Rgba => {
+            for y in cy..(cy + ch) {
+                let start = (y as usize) * stride + x_off;
+                let row = &frame.pixels[start..start + row_bytes];
+                for px in row.as_chunks::<4>().0 {
+                    rgb.push(px[0]);
+                    rgb.push(px[1]);
+                    rgb.push(px[2]);
+                }
+            }
+        }
+    }
+
+    let (out_w, out_h, final_rgb) = if cw > max_width && max_width >= 160 {
+        let new_h = ((ch as f64) * (max_width as f64 / cw as f64))
             .round()
             .max(16.0) as u32;
-        image::imageops::resize(&cropped, max_width, new_h, FilterType::Triangle)
+        let img: RgbImage = ImageBuffer::from_raw(cw, ch, rgb)?;
+        let resized = image::imageops::resize(&img, max_width, new_h, FilterType::Triangle);
+        (max_width, new_h, resized.into_raw())
     } else {
-        cropped
+        (cw, ch, rgb)
     };
-
-    // Convert RGBA -> RGB for JPEG
-    let w = resized.width();
-    let h = resized.height();
-    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
-    for Rgba([r, g, b, _]) in resized.pixels() {
-        rgb.push(*r);
-        rgb.push(*g);
-        rgb.push(*b);
-    }
 
     let mut out = Cursor::new(Vec::with_capacity(64 * 1024));
     let mut enc = JpegEncoder::new_with_quality(&mut out, quality.clamp(35, 95));
-    enc.encode(&rgb, w, h, image::ExtendedColorType::Rgb8).ok()?;
+    enc.encode(&final_rgb, out_w, out_h, image::ExtendedColorType::Rgb8)
+        .ok()?;
     Some(out.into_inner())
 }
 
@@ -311,6 +359,11 @@ impl GraphicsCaptureApiHandler for WgcHandler {
             return Ok(());
         }
 
+        // Skip all pixel copies when no phone or preview is connected!
+        if !self.mgr.has_viewers() {
+            return Ok(());
+        }
+
         let fps = self.mgr.settings.read().unwrap().fps.clamp(5, 60);
         let min_interval = Duration::from_secs_f64(1.0 / fps as f64);
         if self.last_emit.elapsed() < min_interval {
@@ -326,8 +379,8 @@ impl GraphicsCaptureApiHandler for WgcHandler {
 
         let mut buffer = frame.buffer()?;
         let raw = buffer.as_nopadding_buffer()?;
-        // ColorFormat::Rgba8 gives tightly packed RGBA bytes
-        self.mgr.publish_rgba(width, height, raw.to_vec());
+        self.mgr
+            .publish_frame(width, height, PixelOrder::Rgba, raw.to_vec());
         Ok(())
     }
 
@@ -356,13 +409,164 @@ fn run_wgc_loop(
 }
 
 // =========================================================================
-// Backend 2: Win32 PrintWindow (PW_RENDERFULLCONTENT) Fallback
+// Backend 2: Win32 PrintWindow with Reusable GDI Surface (Zero Per-Frame Alloc)
 // =========================================================================
+
+struct GdiSurface {
+    hdc_screen: HDC,
+    hdc_mem: HDC,
+    hbitmap: HBITMAP,
+    old_obj: HGDIOBJ,
+    width: i32,
+    height: i32,
+    scratch_bgra: Vec<u8>,
+}
+
+impl GdiSurface {
+    fn new() -> Self {
+        Self {
+            hdc_screen: HDC::default(),
+            hdc_mem: HDC::default(),
+            hbitmap: HBITMAP::default(),
+            old_obj: HGDIOBJ::default(),
+            width: 0,
+            height: 0,
+            scratch_bgra: Vec::new(),
+        }
+    }
+
+    unsafe fn ensure_size(&mut self, width: i32, height: i32) -> bool {
+        if self.width == width && self.height == height && !self.hbitmap.is_invalid() {
+            return true;
+        }
+        self.release();
+
+        let hdc_screen = GetDC(HWND::default());
+        if hdc_screen.is_invalid() {
+            return false;
+        }
+        let hdc_mem = CreateCompatibleDC(hdc_screen);
+        let hbitmap = CreateCompatibleBitmap(hdc_screen, width, height);
+        if hdc_mem.is_invalid() || hbitmap.is_invalid() {
+            if !hbitmap.is_invalid() {
+                let _ = DeleteObject(hbitmap);
+            }
+            if !hdc_mem.is_invalid() {
+                let _ = DeleteDC(hdc_mem);
+            }
+            ReleaseDC(HWND::default(), hdc_screen);
+            return false;
+        }
+        let old_obj = SelectObject(hdc_mem, hbitmap);
+
+        self.hdc_screen = hdc_screen;
+        self.hdc_mem = hdc_mem;
+        self.hbitmap = hbitmap;
+        self.old_obj = old_obj;
+        self.width = width;
+        self.height = height;
+        self.scratch_bgra.resize((width * height * 4) as usize, 0);
+        true
+    }
+
+    unsafe fn capture(&mut self, hwnd: HWND) -> Option<(u32, u32, &[u8])> {
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return None;
+        }
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        if width < 16 || height < 16 {
+            return None;
+        }
+        if !self.ensure_size(width, height) {
+            return None;
+        }
+
+        let ok = PrintWindow(hwnd, self.hdc_mem, PW_RENDERFULLCONTENT).as_bool();
+        if !ok {
+            let mut client_rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut client_rect);
+            let hdc_win = GetDC(hwnd);
+            if !hdc_win.is_invalid() {
+                let _ = BitBlt(self.hdc_mem, 0, 0, width, height, hdc_win, 0, 0, SRCCOPY);
+                ReleaseDC(hwnd, hdc_win);
+            }
+        }
+
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height, // top-down DIB
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let lines = GetDIBits(
+            self.hdc_mem,
+            self.hbitmap,
+            0,
+            height as u32,
+            Some(self.scratch_bgra.as_mut_ptr() as *mut c_void),
+            &mut bmi,
+            DIB_RGB_COLORS,
+        );
+        if lines == 0 {
+            return None;
+        }
+
+        Some((width as u32, height as u32, &self.scratch_bgra))
+    }
+
+    unsafe fn release(&mut self) {
+        if !self.hdc_mem.is_invalid() {
+            if !self.old_obj.is_invalid() {
+                SelectObject(self.hdc_mem, self.old_obj);
+                self.old_obj = HGDIOBJ::default();
+            }
+            if !self.hbitmap.is_invalid() {
+                let _ = DeleteObject(self.hbitmap);
+                self.hbitmap = HBITMAP::default();
+            }
+            let _ = DeleteDC(self.hdc_mem);
+            self.hdc_mem = HDC::default();
+        }
+        if !self.hdc_screen.is_invalid() {
+            ReleaseDC(HWND::default(), self.hdc_screen);
+            self.hdc_screen = HDC::default();
+        }
+        self.width = 0;
+        self.height = 0;
+    }
+}
+
+impl Drop for GdiSurface {
+    fn drop(&mut self) {
+        unsafe {
+            self.release();
+        }
+    }
+}
 
 fn run_printwindow_loop(hwnd_val: isize, mgr: Arc<CaptureManager>, stop: Arc<AtomicBool>) {
     let hwnd = HWND(hwnd_val as *mut c_void);
+    let mut surface = GdiSurface::new();
+    let mut last_hash: u64 = 0;
+    let mut last_publish = Instant::now() - Duration::from_secs(10);
 
     while !stop.load(Ordering::SeqCst) {
+        // Zero-CPU idle mode when no phone or preview is connected!
+        if !mgr.has_viewers() {
+            last_hash = 0;
+            thread::sleep(Duration::from_millis(200));
+            continue;
+        }
+
         let start = Instant::now();
         let fps = mgr.settings.read().unwrap().fps.clamp(5, 60);
         let target_interval = Duration::from_secs_f64(1.0 / fps as f64);
@@ -372,8 +576,14 @@ fn run_printwindow_loop(hwnd_val: isize, mgr: Arc<CaptureManager>, stop: Arc<Ato
                 break;
             }
             if !IsIconic(hwnd).as_bool() {
-                if let Some((w, h, rgba)) = capture_window_printwindow(hwnd) {
-                    mgr.publish_rgba(w, h, rgba);
+                if let Some((w, h, bgra)) = surface.capture(hwnd) {
+                    let hash = frame_fingerprint(bgra);
+                    // Skip publishing identical static frames (refresh at least once/sec for new viewers)
+                    if hash != last_hash || last_publish.elapsed() >= Duration::from_secs(1) {
+                        last_hash = hash;
+                        last_publish = Instant::now();
+                        mgr.publish_frame(w, h, PixelOrder::Bgra, bgra.to_vec());
+                    }
                 }
             }
         }
@@ -383,76 +593,4 @@ fn run_printwindow_loop(hwnd_val: isize, mgr: Arc<CaptureManager>, stop: Arc<Ato
             thread::sleep(target_interval - elapsed);
         }
     }
-}
-
-unsafe fn capture_window_printwindow(hwnd: HWND) -> Option<(u32, u32, Vec<u8>)> {
-    let mut rect = RECT::default();
-    if GetWindowRect(hwnd, &mut rect).is_err() {
-        return None;
-    }
-    let width = rect.right - rect.left;
-    let height = rect.bottom - rect.top;
-    if width < 16 || height < 16 {
-        return None;
-    }
-
-    let hdc_screen = GetDC(HWND::default());
-    if hdc_screen.is_invalid() {
-        return None;
-    }
-    let hdc_mem = CreateCompatibleDC(hdc_screen);
-    let hbitmap = CreateCompatibleBitmap(hdc_screen, width, height);
-    let old_obj = SelectObject(hdc_mem, hbitmap);
-
-    let ok = PrintWindow(hwnd, hdc_mem, PW_RENDERFULLCONTENT).as_bool();
-    if !ok {
-        let mut client_rect = RECT::default();
-        let _ = GetClientRect(hwnd, &mut client_rect);
-        let hdc_win = GetDC(hwnd);
-        if !hdc_win.is_invalid() {
-            let _ = BitBlt(hdc_mem, 0, 0, width, height, hdc_win, 0, 0, SRCCOPY);
-            ReleaseDC(hwnd, hdc_win);
-        }
-    }
-
-    let mut bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width,
-            biHeight: -height, // top-down DIB
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-
-    let mut bgra = vec![0u8; (width * height * 4) as usize];
-    let lines = GetDIBits(
-        hdc_mem,
-        hbitmap,
-        0,
-        height as u32,
-        Some(bgra.as_mut_ptr() as *mut c_void),
-        &mut bmi,
-        DIB_RGB_COLORS,
-    );
-
-    SelectObject(hdc_mem, old_obj);
-    let _ = DeleteObject(hbitmap);
-    let _ = DeleteDC(hdc_mem);
-    ReleaseDC(HWND::default(), hdc_screen);
-
-    if lines == 0 {
-        return None;
-    }
-
-    // Convert BGRA -> RGBA in place
-    for chunk in bgra.chunks_exact_mut(4) {
-        chunk.swap(0, 2);
-        chunk[3] = 255;
-    }
-
-    Some((width as u32, height as u32, bgra))
 }

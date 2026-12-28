@@ -1,4 +1,5 @@
 /target
+/installer/target
 /.tools
 /.cargo
 *.log

@@ -16,8 +16,8 @@ Built in **Rust** as a single **~1.8 MB** Windows executable (~13 MB RAM) with a
 
 ## Install & Run (Windows 10 / 11)
 
-1. Download **`discord-camcast.exe`** from the [**Latest Release**](https://github.com/UskBlue/discord-camcast/releases/latest).
-2. Double-click **`discord-camcast.exe`**.
+1. Download **`DiscordCamCast-Setup.exe`** from the [**Latest Release**](https://github.com/UskBlue/discord-camcast/releases/latest) *(or grab the portable `discord-camcast.exe` if you prefer no install)*.
+2. Double-click **`DiscordCamCast-Setup.exe`** — it installs cleanly into `%LOCALAPPDATA%\DiscordCamCast` (no admin prompt), adds Start Menu & Desktop shortcuts, and registers a standard Windows Settings uninstaller.
    - On first launch, if **Windows Defender Firewall** asks for network access on your **Private (home Wi-Fi)** network, click **Allow** so your phone can connect.
 3. Click the purple camera icon in your **System Tray** (bottom-right taskbar / hidden icons):
    - **Select Window ▸** pick your Discord window (or Discord's popped-out video call window).

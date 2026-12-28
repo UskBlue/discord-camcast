@@ -229,6 +229,7 @@ async fn ws_stream(
 }
 
 async fn handle_stream_socket(mut socket: WebSocket, state: Arc<AppState>, for_phone: bool) {
+    state.capture.add_viewer();
     if for_phone {
         state.phone_clients.fetch_add(1, Ordering::Relaxed);
     }
@@ -245,7 +246,11 @@ async fn handle_stream_socket(mut socket: WebSocket, state: Arc<AppState>, for_p
 
         if let Some((seq, jpeg)) = maybe_frame {
             last_seq = seq;
-            if socket.send(Message::Binary(Bytes::from(jpeg))).await.is_err() {
+            if socket
+                .send(Message::Binary(Bytes::copy_from_slice(&jpeg)))
+                .await
+                .is_err()
+            {
                 break;
             }
             // Wait for client "ack" (with timeout so a dropped ack doesn't stall)
@@ -278,6 +283,7 @@ async fn handle_stream_socket(mut socket: WebSocket, state: Arc<AppState>, for_p
         }
     }
 
+    state.capture.remove_viewer();
     if for_phone {
         state.phone_clients.fetch_sub(1, Ordering::Relaxed);
     }
