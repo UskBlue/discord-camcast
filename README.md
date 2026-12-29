@@ -1,5 +1,10 @@
 # Discord CamCast
 
+[![Download Installer](https://img.shields.io/badge/Download-DiscordCamCast--Setup.exe-5865F2?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/UskBlue/discord-camcast/releases/latest/download/DiscordCamCast-Setup.exe)
+[![All Releases](https://img.shields.io/badge/GitHub-Releases-2b2d31?style=for-the-badge&logo=github)](https://github.com/UskBlue/discord-camcast/releases/latest)
+
+> **Want to install it? Click the purple Download button above!** (No Rust required—you don't need to use "Download ZIP".)
+
 Turn your phone into a dedicated live webcam display for **normal Discord** — even while fullscreen YouTube or a game covers 100% of your PC monitor!
 
 Built in **Rust** as a single **~1.8 MB** Windows executable (~13 MB RAM) with a native Windows System Tray icon, native QR code popup, and an embedded mobile web app (PWA) for iPhone & Android.
