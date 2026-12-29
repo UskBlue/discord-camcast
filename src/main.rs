@@ -1,8 +1,8 @@
 #![windows_subsystem = "windows"]
 
 mod capture;
+mod gui;
 mod server;
-mod tray;
 mod windows_enum;
 
 use crate::capture::CaptureManager;
@@ -23,7 +23,6 @@ fn detect_lan_ip() -> String {
 
 fn main() {
     let lan_ip = detect_lan_ip();
-    let host_url = format!("http://127.0.0.1:{PORT}");
     let phone_url = format!("http://{lan_ip}:{PORT}/phone");
 
     let capture = CaptureManager::new();
@@ -56,6 +55,6 @@ fn main() {
         });
     });
 
-    // Run native Windows System Tray icon & menu on the main thread (no browser popup!)
-    tray::run_tray_loop(state, host_url);
+    // Launch the native Windows Taskbar desktop application window!
+    gui::run_desktop_app(state);
 }

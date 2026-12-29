@@ -128,6 +128,10 @@ impl CaptureManager {
         self.active_viewers.load(Ordering::Relaxed) > 0
     }
 
+    pub fn latest_raw_frame(&self) -> Option<Arc<RawFrame>> {
+        self.latest_frame.read().unwrap().clone()
+    }
+
     pub fn select_window(self: &Arc<Self>, hwnd: isize) {
         *self.selected_hwnd.write().unwrap() = Some(hwnd);
         self.restart_capture();

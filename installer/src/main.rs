@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const APP_BYTES: &[u8] = include_bytes!("../../target/release/discord-camcast.exe");
-const APP_VERSION: &str = "0.1.1";
+const APP_VERSION: &str = "0.2.0";
 
 const MB_OK: u32 = 0x0000_0000;
 const MB_YESNO: u32 = 0x0000_0004;
@@ -159,7 +159,7 @@ fn do_install() {
         "Install Discord CamCast v{APP_VERSION}?\n\n\
          • Installs to {}\n\
          • Adds Start Menu & Desktop shortcuts\n\
-         • Runs silently in your System Tray (no Discord mods needed)\n\
+         • Opens as a normal Windows Taskbar app (no Rust or Discord mods needed)\n\
          • Uninstall anytime from Windows Settings → Installed apps",
         dir.display()
     );
@@ -206,8 +206,7 @@ fn do_install() {
     let launch = msg_box(
         "Discord CamCast Installed!",
         "Discord CamCast is installed and ready!\n\n\
-         Launch Discord CamCast now?\n\
-         (Look for the purple camera icon in your bottom-right System Tray.)",
+         Launch Discord CamCast now?",
         MB_YESNO | MB_ICONINFORMATION,
     );
     if launch == IDYES {
